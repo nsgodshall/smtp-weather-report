@@ -148,12 +148,12 @@ def alert_lines(alerts, now, tz):
 
 def climate_table(c, today, high, low, rain):
     y, t = c["yesterday"], c["today"]
-    row = lambda name, a, b, n, r, f: f"{name:<5}{show(a, f):>6}{show(b, f):>6}{show(n, f):>6}  " + (MISSING if r is None else f"{f.format(r[0])} {r[1]}")
+    row = lambda name, a, b, n, r, f: f"{name:<5}{show(a, f):>6}{show(b, f):>6}{show(n, f):>6}  " + (MISSING if r is None else f"{f.format(r[0])} ({r[1]})")
     lines = [
         f"{today.strftime('%b %-d').upper():<7}YEST  FCST  NORM  RECORD",
         row("HIGH", y["high"], high, t["normal_high"], c["record_high"], "{:.0f}"),
         row("LOW", y["low"], low, t["normal_low"], c["record_low"], "{:.0f}"),
         row("RAIN", y["rain"], rain, t["normal_rain"], c["record_rain"], "{:.2f}"),
-        f"SINCE OCT 1  {show(y['season'], '{:.2f}')}  NORMAL {show(y['normal_season'], '{:.2f}')}",
+        f"RAIN SINCE OCT 1  {show(y['season'], '{:.2f}')}  NORMAL {show(y['normal_season'], '{:.2f}')}",
     ]
     return "\n".join(lines)
