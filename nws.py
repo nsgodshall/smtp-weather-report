@@ -62,14 +62,6 @@ def spans(layer):
         yield start, start + timedelta(days=d, hours=h, minutes=m), v["value"]
 
 
-def at(layer, when):
-    """Value of a gridpoint layer at a moment, or None."""
-    for start, end, value in spans(layer):
-        if start <= when < end:
-            return value
-    return None
-
-
 def rain_inches(layer, start, end):
     """Rain between two times. NWS gives totals for blocks of up to 6 h; they are spread evenly. None if uncovered."""
     total, covered = 0.0, timedelta()
@@ -79,10 +71,6 @@ def rain_inches(layer, start, end):
             total += mm / 25.4 * (lap / (b - a))
             covered += lap
     return total if covered >= (end - start) * 0.5 else None
-
-
-def mph(kmh):
-    return None if kmh is None else round(kmh / 1.609344)
 
 
 def fahrenheit(c):

@@ -13,10 +13,10 @@ plt.rcParams.update({"font.family": "monospace", "font.size": 11})
 
 
 def draw(rows, tz, title):
-    """rows: dicts with time, temp, dewpoint, wind, gust, pop, rain (from report.hourly_rows). Returns PNG bytes."""
+    """rows: dicts with time, temp, dewpoint, pop, rain (from report.hourly_rows). Returns PNG bytes."""
     t = [r["time"] for r in rows]
     col = lambda k: [float("nan") if r[k] is None else r[k] for r in rows]
-    fig, (a, b, c) = plt.subplots(3, 1, figsize=(7.2, 7.6), sharex=True, height_ratios=[3, 2, 2])
+    fig, (a, c) = plt.subplots(2, 1, figsize=(7.2, 5.6), sharex=True, height_ratios=[3, 2])
 
     a.plot(t, col("temp"), color="#c00000", marker="o", ms=3.5, label="Temperature")
     a.plot(t, col("dewpoint"), color="#007000", marker="o", ms=2.5, lw=1, label="Dewpoint")
@@ -27,11 +27,6 @@ def draw(rows, tz, title):
     for i, dy in ((top, 8), (low, -16)):
         a.annotate(str(rows[i]["temp"]), (t[i], rows[i]["temp"]), xytext=(0, dy), textcoords="offset points", ha="center", color="#c00000", weight="bold")
     a.margins(y=0.2)
-
-    b.plot(t, col("wind"), color="#7a3fa0", marker="o", ms=2.5, label="Wind")
-    b.plot(t, col("gust"), color="#7a3fa0", ls=":", marker="x", ms=4, lw=1, label="Gust")
-    b.set_ylabel("mph")
-    b.set_ylim(0, max([20] + [r[k] * 1.25 for r in rows for k in ("wind", "gust") if r[k] is not None]))
 
     rain = [r["rain"] or 0 for r in rows]
     c.bar(t, rain, width=1 / 24, align="edge", color="#3a6fd8", edgecolor="white", lw=0.5, label="Rain (in/hr)")
@@ -50,14 +45,14 @@ def draw(rows, tz, title):
     c.xaxis.set_minor_locator(mdates.HourLocator(tz=tz))
     c.xaxis.set_major_formatter(mdates.DateFormatter("%H", tz=tz))
     c.set_xlabel("Hour (local)")
-    for ax in (a, b, c):
+    for ax in (a, c):
         ax.grid(True, ls="--", lw=0.5, color="#b0b0b0")
         ax.set_axisbelow(True)
         for m in [x for x in t if x.hour == 0]:
             ax.axvline(m, color="black", lw=0.8)
     h, l = c.get_legend_handles_labels()
     h2, l2 = p.get_legend_handles_labels()
-    for ax, args in ((a, ()), (b, ()), (c, (h + h2, l + l2))):
+    for ax, args in ((a, ()), (c, (h + h2, l + l2))):
         ax.legend(*args, loc="lower left", bbox_to_anchor=(0, 1), ncols=2, fontsize=9, frameon=False, borderaxespad=0.1)
     fig.suptitle(title, fontsize=12, weight="bold")
     fig.tight_layout()

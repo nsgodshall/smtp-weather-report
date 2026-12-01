@@ -53,7 +53,7 @@ def build(lat, lon, tz, station, now=None, place=None):
         loc = pt["relativeLocation"]["properties"]
         city = f"{loc['city']} {loc['state']}".upper()
     head = f"{city}  {report.clock(now)} {now:%Z %a %b} {now.day}".upper()
-    brief = attempt("summary", report.summary, numbers, rows, pt)
+    brief = attempt("summary", report.summary, numbers, pt)
     parts = [("text", "\n".join(x for x in (head, brief) if x))]
 
     if alerts is None:

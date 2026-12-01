@@ -1,6 +1,5 @@
 """Builds the report text, laid out like an NWS text product."""
 
-import re
 from datetime import datetime, timedelta, timezone
 
 import nws
@@ -45,16 +44,12 @@ def hourly_rows(periods, grid, tz, now, hours=24):
         t = datetime.fromisoformat(p["startTime"]).astimezone(tz)
         if not start <= t < start + timedelta(hours=hours):
             continue
-        speeds = [int(x) for x in re.findall(r"\d+", p["windSpeed"] or "")]
         layer = lambda k: grid.get(k) or {"values": []}
         rows.append({
             "time": t,
             "temp": p["temperature"],
             "dewpoint": nws.fahrenheit(p["dewpoint"]["value"]),
             "humidity": p["relativeHumidity"]["value"],
-            "wind": max(speeds) if speeds else None,
-            "dir": p["windDirection"] or "",
-            "gust": nws.mph(nws.at(layer("windGust"), t)),
             "pop": p["probabilityOfPrecipitation"]["value"],
             "rain": nws.rain_inches(layer("quantitativePrecipitation"), t, t + timedelta(hours=1)),
             "sky": p["shortForecast"],
@@ -122,11 +117,10 @@ def subject(now, numbers, alerts):
     return s
 
 
-def summary(numbers, rows, pt):
+def summary(numbers, pt):
     """The day in two lines."""
     high, low, pop, rain = numbers
-    gust = max((r["gust"] for r in rows if r["gust"] is not None), default=None)
-    lines = [f"HI {show(high)}  LO {show(low)}  RAIN {show(pop)}% {show(rain, '{:.2f}')} IN  GUST {show(gust)}"]
+    lines = [f"HI {show(high)}  LO {show(low)}  RAIN {show(pop)}% {show(rain, '{:.2f}')} IN"]
     if pt:
         rise, down = (datetime.fromisoformat(pt["astronomicalData"][k]) for k in ("sunrise", "sunset"))
         lines.append(f"SUN {clock(rise)} - {clock(down)}")
