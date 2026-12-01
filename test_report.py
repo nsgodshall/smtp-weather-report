@@ -77,6 +77,11 @@ class Outage(unittest.TestCase):
         self.assertNotIn("NO ALERTS", text)
         mailer.build(subject, parts, png, "a@example.com", "b@example.com").as_bytes()
 
+    def test_place_overrides_the_heading(self):
+        with mock.patch("requests.Session.request", side_effect=OSError("down")), mock.patch("sys.stderr"):
+            parts = main.build("34", "-118", TZ, "BUR", datetime(2026, 12, 1, 5, tzinfo=TZ), place="Somewhere CA")[1]
+        self.assertTrue(parts[0][1].startswith("SOMEWHERE CA  500 AM"))
+
     def test_email_has_text_html_and_inline_chart(self):
         msg = mailer.build("s", [("text", "a < b"), ("chart", "")], b"\x89PNG", "a@example.com", "b@example.com")
         m = message_from_bytes(msg.as_bytes())

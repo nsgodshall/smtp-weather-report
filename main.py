@@ -29,7 +29,7 @@ def attempt(name, fn, *args):
         return None
 
 
-def build(lat, lon, tz, station, now=None):
+def build(lat, lon, tz, station, now=None, place=None):
     """Returns (subject, parts, chart_png)."""
     now = now or datetime.now(tz)
     s = nws.session()
@@ -44,8 +44,8 @@ def build(lat, lon, tz, station, now=None):
     numbers = (attempt("numbers", report.today_numbers, fc, rows, now) if fc else None) or (None,) * 4
     png = attempt("chart", chart.draw, rows, tz, f"NEXT 24 HOURS FROM {report.clock(now)} {now:%a %b} {now.day}".upper()) if rows else None
 
-    city = "LOCAL AREA"
-    if pt:
+    city = place.upper() if place else "LOCAL AREA"
+    if pt and not place:
         loc = pt["relativeLocation"]["properties"]
         city = f"{loc['city']} {loc['state']}".upper()
     head = f"{city}  {report.clock(now)} {now:%Z %a %b} {now.day}".upper()
@@ -74,7 +74,7 @@ def main():
     ap.add_argument("--preview", metavar="DIR", help="write report.html, report.txt and chart.png to DIR; send nothing")
     args = ap.parse_args()
     env = os.environ
-    subject, parts, png = build(env["LAT"], env["LONG"], ZoneInfo(env.get("TZ", "America/Los_Angeles")), env.get("CLIMATE_STATION", "BUR"))
+    subject, parts, png = build(env["LAT"], env["LONG"], ZoneInfo(env.get("TZ", "America/Los_Angeles")), env.get("CLIMATE_STATION", "BUR"), place=env.get("PLACE"))
 
     if args.preview:
         out = pathlib.Path(args.preview)
