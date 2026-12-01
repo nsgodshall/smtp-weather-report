@@ -52,10 +52,11 @@ def report(s, station, today):
     normal = [{"name": n, "normal": "1"} for n in ("maxt", "mint", "pcpn")]
     total = {"name": "pcpn", "interval": "dly", "duration": "std", "season_start": "10-01", "reduce": "sum"}
     out = query(s, {
-        "sid": station, "sdate": yesterday.isoformat(), "edate": today.isoformat(), "meta": [],
+        "sid": station, "sdate": yesterday.isoformat(), "edate": (today + timedelta(days=7)).isoformat(), "meta": [],
         "elems": elems + normal + [total, {**total, "normal": "1"}],
     })
     keys = ("high", "low", "rain", "normal_high", "normal_low", "normal_rain", "season", "normal_season")
     days = [dict(zip(keys, map(number, r[1:]))) for r in out["data"]]
-    result["yesterday"], result["today"] = days[0], days[-1]
+    result["yesterday"], result["today"] = days[0], days[1]
+    result["normals"] = {r[0]: (d["normal_high"], d["normal_low"]) for r, d in zip(out["data"], days)}
     return result

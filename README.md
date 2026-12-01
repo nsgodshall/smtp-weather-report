@@ -3,7 +3,7 @@
 Emails a daily weather report laid out like an NWS text product.
 
     python main.py                    # send it
-    python main.py --preview preview  # write report.html / report.txt / chart.png, send nothing
+    python main.py --preview preview  # write report.html / report.txt / graphs, send nothing
     python -m unittest
 
 `.env`: `LAT`, `LONG`, `TZ`, `SENDER_EMAIL`, `SENDER_PASS` (Gmail app password), `TARGET_EMAIL`,

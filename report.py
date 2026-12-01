@@ -1,7 +1,7 @@
 """Builds the report text, laid out like an NWS text product."""
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import nws
 
@@ -62,17 +62,34 @@ def hourly_rows(periods, grid, tz, now, hours=24):
     return rows
 
 
-def extended_section(fc):
-    """One line per day: high / following night's low, rain chance, sky."""
-    lines = [f"{'DAY':<9} {'HI':>3} {'LO':>3} {'POP':>4}  WEATHER"]
-    ps = fc["periods"]
+def days(fc, grid, tz, now):
+    """One dict per forecast day: high, following night's low, rain chance, rain by calendar day (today: from this hour)."""
+    # from the top of the hour, like hourly_rows, so the two rain totals agree
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    out, ps = [], fc["periods"]
     for i, p in enumerate(ps):
         if not p["isDaytime"]:
             continue
         night = ps[i + 1] if i + 1 < len(ps) else None
-        day = datetime.fromisoformat(p["startTime"]).strftime("%a %m/%d").upper()
-        pop = max(x["probabilityOfPrecipitation"]["value"] or 0 for x in (p, night) if x)
-        lines.append(f"{day:<9} {p['temperature']:>3} {show(night and night['temperature']):>3} {pop:>3}%  {fit(abbreviate(p['shortForecast']), WIDTH - 24)}".rstrip())
+        date = datetime.fromisoformat(p["startTime"]).astimezone(tz).date()
+        start = datetime(date.year, date.month, date.day, tzinfo=tz)
+        end = datetime.combine(date + timedelta(days=1), start.timetz())
+        rain = None
+        if grid and grid.get("quantitativePrecipitation"):
+            # compare in UTC so days with a clock change come out right
+            rain = nws.rain_inches(grid["quantitativePrecipitation"], max(start, hour).astimezone(timezone.utc), end.astimezone(timezone.utc))
+        pops = [x["probabilityOfPrecipitation"]["value"] for x in (p, night) if x]
+        out.append({"date": date, "high": p["temperature"], "low": night and night["temperature"],
+                    "pop": max((v or 0 for v in pops), default=0), "rain": rain, "sky": p["shortForecast"]})
+    return out
+
+
+def outlook_table(week):
+    """The 7-day graph as text, for mail programs that show no images."""
+    lines = [f"{'DAY':<9} {'HI':>3} {'LO':>3} {'POP':>4}  WEATHER"]
+    for d in week:
+        day = f"{d['date']:%a %m/%d}".upper()
+        lines.append(f"{day:<9} {d['high']:>3} {show(d['low']):>3} {d['pop']:>3}%  {fit(abbreviate(d['sky']), WIDTH - 24)}".rstrip())
     return "\n".join(lines)
 
 
