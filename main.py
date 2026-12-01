@@ -1,236 +1,107 @@
-import datetime
+"""Daily weather report. `main.py` emails it; `main.py --preview DIR` writes it to files instead."""
+
+import argparse
+import base64
 import os
-import smtplib
-from email.mime.image import MIMEImage
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
+import pathlib
+import sys
+import traceback
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
-import matplotlib.dates as mdates
-import matplotlib.pyplot as plt
-import matplotlib.ticker as ticker
-import pandas as pd
-import requests
-from bs4 import BeautifulSoup
-import historicalWeather
-from dotenv import dotenv_values, load_dotenv
+from dotenv import load_dotenv
 
-# loading variables from .env file
+import chart
+import climate
+import mailer
+import nws
+import report
+
 load_dotenv()
 
-LAT = os.getenv("LAT")
-LONG = os.getenv("LONG")
-SENDER_EMAIL = os.getenv("SENDER_EMAIL")
-SENDER_PASS = os.getenv("SENDER_PASS")
-TARGET_EMAIL = os.getenv("TARGET_EMAIL")
-TZ = os.getenv("TZ")
+
+def attempt(name, fn, *args):
+    """Run one data source. A failure is logged and returns None, so it can never block the email."""
+    try:
+        return fn(*args)
+    except Exception:
+        print(f"{name} failed:\n{traceback.format_exc()}", file=sys.stderr)
+        return None
 
 
-URL = f"https://forecast.weather.gov/MapClick.php?lat={LAT}&lon={LONG}&FcstType=digitalDWML"
+def build(lat, lon, tz, station, now=None):
+    """Returns (subject, parts, chart_png)."""
+    now = now or datetime.now(tz)
+    s = nws.session()
+    pt = attempt("point", nws.point, s, lat, lon)
+    alerts = attempt("alerts", nws.alerts, s, lat, lon)
+    fc = attempt("forecast", nws.forecast, s, pt) if pt else None
+    periods = attempt("hourly", nws.hourly, s, pt) if pt else None
+    grid = attempt("grid", nws.grid, s, pt) if pt else None
+    afd = attempt("discussion", nws.discussion, s, pt["gridId"]) if pt else None
+    clim = attempt("climate", climate.report, s, station, now.date())
 
+    rows = (attempt("rows", report.hourly_rows, periods, grid or {}, tz, now) if periods else None) or []
+    numbers = (attempt("numbers", report.today_numbers, fc, rows, now) if fc else None) or (None,) * 4
+    png = attempt("chart", chart.draw, rows, tz, f"NEXT 24 HOURS FROM {report.clock(now)} {now:%a %b} {now.day}".upper()) if rows else None
 
-def requestData():
-    r = requests.get(URL)
-    return BeautifulSoup(r.content, "xml")
+    city = "LOCAL AREA"
+    if pt:
+        loc = pt["relativeLocation"]["properties"]
+        city = f"{loc['city']} {loc['state']}".upper()
+    parts = [("text", f"DAILY WEATHER REPORT\n{city}\n{report.clock(now)} {now:%Z %a %b} {now.day} {now.year}".upper())]
 
-
-def readLocalData():
-    with open("output.xml", "r") as f:
-        data = f.read()
-    Bs_data = BeautifulSoup(data, "xml")
-    return Bs_data
-
-
-def getContentsFromSet(set) -> list:
-    return [tag.get_text() for tag in set]
-
-
-def getValuesByTag(bsData, tagName, type):
-    result_set = bsData.find(tagName, type=type).find_all("value")
-    return getContentsFromSet(result_set)
-
-
-def processData(bsData):
-    start_times_list = getContentsFromSet(bsData.find_all("start-valid-time"))
-    hourly_temp = getValuesByTag(bsData, "temperature", "hourly")
-    hourly_qpf = getValuesByTag(bsData, "hourly-qpf", "floating")
-
-    df = pd.DataFrame()
-    df["start_times"] = start_times_list
-    df["hourly_temp"] = hourly_temp
-    df["hourly_qpf"] = hourly_qpf
-    df["start_times"] = pd.to_datetime(df["start_times"])
-    df = df.sort_values(by="start_times")
-    return df
-
-
-def getStartDateTime():
-    startHour = 6
-    timezone = TZ
-    current_date = (
-        pd.Timestamp.utcnow()
-        .tz_convert("UTC")
-        .tz_convert(timezone)
-        .replace(hour=startHour, minute=0, second=0, microsecond=0)
-    )
-    return current_date
-
-
-def getEndDateTime():
-    return getStartDateTime() + pd.Timedelta(hours=18)
-
-
-def getPlotDF(df, st, et):
-    start_index = df[df["start_times"] == st].index[0]
-    end_index = df[df["start_times"] == et].index[0]
-    df = df[start_index:end_index].reset_index()
-    df["hourly_temp"] = [float(t) for t in df["hourly_temp"] if t != ""]
-    df["hourly_qpf"] = [float(t) for t in df["hourly_qpf"] if t != ""]
-    return df
-
-
-def plot(plotDf):
-    # Convert 'start_times' to datetime and handle timezones
-    plotDf["start_times"] = pd.to_datetime(plotDf["start_times"])
-
-    # Check if already timezone-aware
-    if plotDf["start_times"].dt.tz is None:
-        # Localize to UTC if naive (no timezone)
-        plotDf["start_times"] = plotDf["start_times"].dt.tz_localize("UTC")
-
-    # Convert to Pacific Time
-    plotDf["start_times"] = plotDf["start_times"].dt.tz_convert("US/Pacific")
-
-    # Create plot
-    fig, ax1 = plt.subplots(figsize=(10, 6))
-
-    # Plot Temperature
-    ax1.set_xlabel("Time (Hour)")
-    ax1.set_ylabel("Temperature (°C)", color="tab:red")
-    ax1.plot(
-        plotDf["start_times"],
-        plotDf["hourly_temp"],
-        color="tab:red",
-        marker="o")
-    ax1.tick_params(axis="y", labelcolor="tab:red")
-    ax1.set_ylim(40, 80)
-
-    # Format x-axis to show every hour
-    ax1.xaxis.set_major_locator(
-        mdates.HourLocator(
-            interval=1))  # Set ticks every hour
-    ax1.xaxis.set_major_formatter(
-        mdates.DateFormatter("%H", tz="US/Pacific")
-    )  # Show only hours
-    plt.xticks(rotation=45)  # Rotate labels for readability
-    # Set ticks every 5 degrees
-    ax1.yaxis.set_major_locator(ticker.MultipleLocator(5))
-    ax1.grid(
-        True,
-        which="major",
-        axis="y",
-        linestyle="--",
-        linewidth=0.5,
-        color="gray")
-    # Add gridlines at every hour
-    ax1.grid(
-        True,
-        which="major",
-        axis="x",
-        linestyle="--",
-        linewidth=0.5,
-        color="gray")
-    # Create Precipitation axis
-    ax2 = ax1.twinx()
-    ax2.set_ylabel("Precipitation (in)", color="tab:blue")
-    ax2.plot(
-        plotDf["start_times"],
-        plotDf["hourly_qpf"],
-        color="tab:blue",
-        marker="o")
-    ax2.tick_params(axis="y", labelcolor="tab:blue")
-    ax2.set_ylim(0, 0.15)
-
-    plt.tight_layout()
-    plt.savefig("temp.png")
-    plt.show()
-
-
-def getTodayString():
-    today = datetime.datetime.today()
-    formatted_date = today.strftime("%A, %m-%d-%Y")
-    return formatted_date
-
-
-def writeEmailMessage(plotDf):
-    max_temp = plotDf.iloc[plotDf["hourly_temp"].idxmax()]
-    total_rain = plotDf["hourly_qpf"].sum()
-    formatted_date = getTodayString()
-
-    message = f"<p>====== Weather for {formatted_date} ======<p>A high of {
-        int(
-            max_temp.hourly_temp)}F at {
-        max_temp.start_times.strftime("%H")}:00."
-
-    if total_rain > 0:
-        message += f"<p>{total_rain} total inches of rain are forecasted to fall toady."
+    if alerts is None:
+        parts.append(("alert", report.wrap("...ALERT STATUS UNAVAILABLE. CHECK WEATHER.GOV...")))
+    elif alerts:
+        body = attempt("alert text", report.alerts_section, alerts, now, tz)
+        parts.append(("alert", body or "\n".join(f"...{a['event'].upper()} IN EFFECT..." for a in alerts)))
     else:
-        message += "<p>No rain forecasted today."
+        parts.append(("text", f"NO ACTIVE WATCHES, WARNINGS OR ADVISORIES AS OF {report.clock(now)}"))
 
-    return message
+    def add(title, available, fn, *args):
+        text = attempt(title, fn, *args) if available else None
+        parts.append(("text", report.heading(title) + "\n" + (text or "DATA UNAVAILABLE")))
 
+    add("Forecast", fc, report.forecast_section, fc)
+    add("Next 24 hours", rows, report.hourly_section, rows)
+    if png:
+        parts.append(("chart", ""))
+    add("Extended", fc, report.extended_section, fc)
+    if afd and afd[1]:
+        parts.append(("text", report.heading("Forecaster synopsis") + "\n" + report.wrap(afd[1])))
+    add("Climate" + (f" - {clim['station']}" if clim else ""), clim, report.climate_section, clim, now.date(), numbers[0], numbers[1])
+    add("Sun", pt, report.sun_section, pt)
 
-def sendMessage(plotDf):
-    message = writeEmailMessage(plotDf)
-    formattedDate = getTodayString()
-    subject = f"Weather for {formattedDate}"
-    body = message
-    sender = SENDER_EMAIL
-    recipients = [TARGET_EMAIL]
-    password = SENDER_PASS
-
-    hw = historicalWeather.HistoricWeatherRetriever(datetime.datetime.now())
-    hw.runJob()
-    historical_weather_report = hw.printWeatherReport()
-
-
-    msg = MIMEMultipart()
-    
-    html_body = f"""
-    <html>
-    <body>
-        <div>{body}</div>
-        <img src="cid:image1" />
-        <div>{historical_weather_report}</div>
-    </body>
-    </html>
-    """
-    msg.attach(MIMEText(html_body, "html"))
-
-    # Attach the image
-    image_path = "temp.png"  # Path to the image you want to include
-    with open(image_path, "rb") as img_file:
-        img = MIMEImage(img_file.read())
-        # This is the reference in the HTML
-        img.add_header("Content-ID", "<image1>")
-        msg.attach(img)
-
-    msg["Subject"] = subject
-    msg["From"] = sender
-    msg["To"] = ", ".join(recipients)
-    with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp_server:
-        smtp_server.login(sender, password)
-        smtp_server.sendmail(sender, recipients, msg.as_string())
-    print("Message sent!")
+    foot = "MM = MISSING. NORMALS ARE 1991-2020.\nSOURCES: NWS " + (pt["gridId"] + " " if pt else "") + "(WEATHER.GOV), NOAA ACIS"
+    if fc:
+        issued = datetime.fromisoformat(fc["updateTime"]).astimezone(tz)
+        foot += f"\nFORECAST UPDATED {report.clock(issued)} {issued:%a %b} {issued.day}".upper()
+    parts.append(("text", foot + "\n$$"))
+    return report.subject(now, numbers, alerts), parts, png
 
 
 def main():
-    bsData = requestData()
-    df = processData(bsData=bsData)
-    st = getStartDateTime()
-    et = getEndDateTime()
-    plotDf = getPlotDF(df, st, et)
-    plot(plotDf)
-    sendMessage(plotDf)
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--preview", metavar="DIR", help="write report.html, report.txt and chart.png to DIR; send nothing")
+    args = ap.parse_args()
+    env = os.environ
+    subject, parts, png = build(env["LAT"], env["LONG"], ZoneInfo(env.get("TZ", "America/Los_Angeles")), env.get("CLIMATE_STATION", "BUR"))
+
+    if args.preview:
+        out = pathlib.Path(args.preview)
+        out.mkdir(parents=True, exist_ok=True)
+        src = "data:image/png;base64," + base64.b64encode(png).decode() if png else None
+        (out / "report.html").write_text(mailer.to_html(parts, src))
+        (out / "report.txt").write_text(f"Subject: {subject}\n\n" + mailer.to_text(parts))
+        if png:
+            (out / "chart.png").write_bytes(png)
+        print(f"Wrote preview to {out}")
+        return
+    msg = mailer.build(subject, parts, png, env["SENDER_EMAIL"], env["TARGET_EMAIL"])
+    mailer.send(msg, env["SENDER_EMAIL"], env["SENDER_PASS"])
+    print(f"{datetime.now():%F %T} sent: {subject}")
 
 
-main()
+if __name__ == "__main__":
+    main()
