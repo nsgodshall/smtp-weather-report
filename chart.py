@@ -97,7 +97,6 @@ def week(days, normals, title):
     b.legend(loc="lower left", bbox_to_anchor=(0, 1), fontsize=9, frameon=False, borderaxespad=0.1)
     b.set_xticks(list(x), [f"{d['date']:%a}\n{d['date'].month}/{d['date'].day}\n{d['pop']}%".upper() for d in days])
     b.set_xlim(-0.5, len(days) - 0.5)
-    b.set_xlabel("% = chance of rain")
     for ax in (a, b):
         ax.grid(True, axis="y", ls="--", lw=0.5, color="#b0b0b0")
         ax.set_axisbelow(True)
