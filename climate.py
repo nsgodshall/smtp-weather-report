@@ -27,11 +27,6 @@ def query(s, body):
     return out
 
 
-def season_start(day):
-    """Rain season runs Oct 1 to Sep 30."""
-    return f"{day.year if day.month >= 10 else day.year - 1}-10-01"
-
-
 def records(rows, today):
     """Extremes for today's calendar date from [[date, max, min, rain], ...]. Missing values are skipped."""
     rows = [(int(d[:4]), number(hi), number(lo), number(p)) for d, hi, lo, p in rows if d[5:] == today.strftime("%m-%d") and d < today.isoformat()]
@@ -42,11 +37,9 @@ def records(rows, today):
     top = lambda x: max(x, key=lambda t: (t[0], t[1])) if x else None
     bottom = lambda x: min(x, key=lambda t: (t[0], -t[1])) if x else None
     return {
-        "since": min((y for y, *_ in rows), default=None),
-        "record_high": top(his), "low_max": bottom(his),
-        "record_low": bottom(los), "high_min": top(los),
+        "record_high": top(his),
+        "record_low": bottom(los),
         "record_rain": top(wet),
-        "rain_days": sum(v >= 0.01 for v, _ in wet), "rain_years": len(wet),
     }
 
 

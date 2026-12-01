@@ -1,7 +1,6 @@
 """Builds the report text, laid out like an NWS text product."""
 
 import re
-import textwrap
 from datetime import datetime, timedelta
 
 import nws
@@ -11,10 +10,6 @@ MISSING = "MM"  # NWS convention for missing data
 ABBREV = [("Slight", "Slgt"), ("Chance", "Chc"), ("Light", "Lgt"), ("Heavy", "Hvy"), ("Showers", "Shwrs"),
           ("Thunderstorms", "Tstms"), ("Scattered", "Sct"), ("Isolated", "Iso"), ("Mostly", "Msly"),
           ("Partly", "Ptly"), (" then ", "/"), (" And ", "/"), (" and ", "/")]
-
-
-def wrap(text, indent=""):
-    return textwrap.fill(text, WIDTH, initial_indent=indent, subsequent_indent=indent)
 
 
 def clock(dt):
@@ -42,10 +37,6 @@ def fit(text, width):
     return text
 
 
-def heading(title):
-    return f"{title.upper()}\n{'-' * len(title)}"
-
-
 def hourly_rows(periods, grid, tz, now, hours=24):
     """One dict per hour from the current hour on, combining the hourly forecast and the grid."""
     start = now.replace(minute=0, second=0, microsecond=0)
@@ -71,35 +62,6 @@ def hourly_rows(periods, grid, tz, now, hours=24):
     return rows
 
 
-def alert_body(a):
-    """The useful paragraphs of an alert: what, when, hazard, impact."""
-    paras = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"\n\s*\n", a.get("description") or "")]
-    keep = [p for p in paras if re.match(r"(\* )?(WHAT|WHEN|IMPACTS?|HAZARD|Until)\b", p)]
-    if not keep:
-        keep = [textwrap.shorten(" ".join(paras), 320, placeholder=" ...")]
-    return [re.sub(r"^\* ", "", p) for p in keep]
-
-
-def alerts_section(alerts, now, tz):
-    out = []
-    for a in alerts:
-        end = a.get("ends") or a.get("expires")
-        until = ""
-        if end:
-            e = datetime.fromisoformat(end).astimezone(tz)
-            day = "TODAY" if e.date() == now.date() else e.strftime("%a %b %-d").upper()
-            until = f" UNTIL {clock(e)} {day}"
-        out.append(wrap(f"...{a['event'].upper()} IN EFFECT{until}..."))
-        out += [wrap(f"* {p}") for p in alert_body(a)]
-        out.append("")
-    out.append(wrap(f"ALERTS AS OF {clock(now)}. CHECK WEATHER.GOV FOR CHANGES."))
-    return "\n".join(out)
-
-
-def forecast_section(fc, count=4):
-    return "\n\n".join(wrap(f".{p['name'].upper()}...{p['detailedForecast']}") for p in fc["periods"][:count])
-
-
 def extended_section(fc):
     """One line per day: high / following night's low, rain chance, sky."""
     lines = [f"{'DAY':<9} {'HI':>3} {'LO':>3} {'POP':>4}  WEATHER"]
@@ -112,59 +74,6 @@ def extended_section(fc):
         pop = max(x["probabilityOfPrecipitation"]["value"] or 0 for x in (p, night) if x)
         lines.append(f"{day:<9} {p['temperature']:>3} {show(night and night['temperature']):>3} {pop:>3}%  {fit(abbreviate(p['shortForecast']), WIDTH - 24)}".rstrip())
     return "\n".join(lines)
-
-
-def hourly_section(rows):
-    lines = [f"{'HR':<3}{'TMP':>4}{'DEW':>4}{'RH':>5}  {'WIND':<10}{'POP':>5}{'RAIN':>6}"]
-    for i in range(0, len(rows), 3):
-        r, block = rows[i], rows[i:i + 3]
-        wind = f"{r['dir']:>3} {show(r['wind'])}" + (f"G{r['gust']}" if r["gust"] and r["wind"] is not None and r["gust"] >= r["wind"] + 8 else "")
-        rains = [b["rain"] for b in block if b["rain"] is not None]
-        pop = max((b["pop"] for b in block if b["pop"] is not None), default=None)
-        lines.append(f"{r['time']:%H} {show(r['temp']):>4}{show(r['dewpoint']):>4}{show(r['humidity']):>4}%  {wind:<10}{show(pop):>4}%{show(sum(rains) if rains else None, '{:.2f}'):>6}")
-    lines.append("")
-    lines.append(wrap("POP AND RAIN (INCHES) COVER THE 3 HOURS FROM THE TIME SHOWN. RAIN IS SPREAD EVENLY FROM NWS TOTALS OF UP TO 6 HOURS."))
-    return "\n".join(lines)
-
-
-def departure(v, normal):
-    return MISSING if v is None or normal is None else f"{v - normal:+.0f}"
-
-
-def climate_section(c, today, high, low):
-    y, t = c["yesterday"], c["today"]
-    rec = lambda r, fmt="{:.0f}": MISSING if r is None else f"{fmt.format(r[0])} IN {r[1]}"
-    row = lambda a, b, d, e: f"{a:<14}{b:>8}{d:>8}{e:>8}"
-    lines = [
-        row("", "VALUE", "NORMAL", "DEPART"),
-        "YESTERDAY",
-        row("  HIGH", show(y["high"]), show(y["normal_high"]), departure(y["high"], y["normal_high"])),
-        row("  LOW", show(y["low"]), show(y["normal_low"]), departure(y["low"], y["normal_low"])),
-        row("  RAIN", show(y["rain"], "{:.2f}"), show(y["normal_rain"], "{:.2f}"), ""),
-        "TODAY FORECAST",
-        row("  HIGH", show(high), show(t["normal_high"]), departure(high, t["normal_high"])),
-        row("  LOW TONIGHT", show(low), show(t["normal_low"]), departure(low, t["normal_low"])),
-        "RAIN SINCE OCT 1",
-        row("  THRU YEST", show(y["season"], "{:.2f}"), show(y["normal_season"], "{:.2f}"),
-            MISSING if None in (y["season"], y["normal_season"]) else f"{y['season'] - y['normal_season']:+.2f}"),
-        "",
-        f"RECORDS FOR {today.strftime('%b %-d').upper()} (SINCE {c['since'] or MISSING})",
-        f"  RECORD HIGH     {rec(c['record_high'])}",
-        f"  COOLEST HIGH    {rec(c['low_max'])}",
-        f"  RECORD LOW      {rec(c['record_low'])}",
-        f"  WARMEST LOW     {rec(c['high_min'])}",
-        f"  MOST RAIN       {rec(c['record_rain'], '{:.2f}')}",
-    ]
-    if c["rain_years"]:
-        lines.append(f"  RAINED ON       {c['rain_days']} OF {c['rain_years']} YEARS ({c['rain_days'] / c['rain_years']:.0%})")
-    return "\n".join(lines)
-
-
-def sun_section(pt):
-    a = pt["astronomicalData"]
-    rise, down = (datetime.fromisoformat(a[k]) for k in ("sunrise", "sunset"))
-    length = int((down - rise).total_seconds() // 60)
-    return f"SUNRISE  {clock(rise)}\nSUNSET   {clock(down)}\nDAYLIGHT {length // 60}H {length % 60:02d}M"
 
 
 def today_numbers(fc, rows, now):
@@ -194,3 +103,40 @@ def subject(now, numbers, alerts):
         more = len({a["event"] for a in alerts} - {a["event"] for a in alerts[:2]})
         s += f" +{more}" if more else ""
     return s
+
+
+def summary(numbers, rows, pt):
+    """The day in two lines."""
+    high, low, pop, rain = numbers
+    gust = max((r["gust"] for r in rows if r["gust"] is not None), default=None)
+    lines = [f"HI {show(high)}  LO {show(low)}  RAIN {show(pop)}% {show(rain, '{:.2f}')} IN  GUST {show(gust)}"]
+    if pt:
+        rise, down = (datetime.fromisoformat(pt["astronomicalData"][k]) for k in ("sunrise", "sunset"))
+        lines.append(f"SUN {clock(rise)} - {clock(down)}")
+    return "\n".join(lines)
+
+
+def alert_lines(alerts, now, tz):
+    """One line per alert."""
+    out = []
+    for a in alerts:
+        end = a.get("ends") or a.get("expires")
+        until = ""
+        if end:
+            e = datetime.fromisoformat(end).astimezone(tz)
+            until = f" TIL {clock(e)}" + ("" if e.date() == now.date() else f" {e:%a}".upper())
+        out.append(f"{a['event'].upper()}{until}")
+    return "\n".join(dict.fromkeys(out))
+
+
+def climate_table(c, today, high, low, rain):
+    y, t = c["yesterday"], c["today"]
+    row = lambda name, a, b, n, r, f: f"{name:<5}{show(a, f):>6}{show(b, f):>6}{show(n, f):>6}  " + (MISSING if r is None else f"{f.format(r[0])} {r[1]}")
+    lines = [
+        f"{today.strftime('%b %-d').upper():<7}YEST  FCST  NORM  RECORD",
+        row("HIGH", y["high"], high, t["normal_high"], c["record_high"], "{:.0f}"),
+        row("LOW", y["low"], low, t["normal_low"], c["record_low"], "{:.0f}"),
+        row("RAIN", y["rain"], rain, t["normal_rain"], c["record_rain"], "{:.2f}"),
+        f"SINCE OCT 1  {show(y['season'], '{:.2f}')}  NORMAL {show(y['normal_season'], '{:.2f}')}",
+    ]
+    return "\n".join(lines)

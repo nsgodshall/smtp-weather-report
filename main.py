@@ -38,7 +38,6 @@ def build(lat, lon, tz, station, now=None):
     fc = attempt("forecast", nws.forecast, s, pt) if pt else None
     periods = attempt("hourly", nws.hourly, s, pt) if pt else None
     grid = attempt("grid", nws.grid, s, pt) if pt else None
-    afd = attempt("discussion", nws.discussion, s, pt["gridId"]) if pt else None
     clim = attempt("climate", climate.report, s, station, now.date())
 
     rows = (attempt("rows", report.hourly_rows, periods, grid or {}, tz, now) if periods else None) or []
@@ -49,35 +48,24 @@ def build(lat, lon, tz, station, now=None):
     if pt:
         loc = pt["relativeLocation"]["properties"]
         city = f"{loc['city']} {loc['state']}".upper()
-    parts = [("text", f"DAILY WEATHER REPORT\n{city}\n{report.clock(now)} {now:%Z %a %b} {now.day} {now.year}".upper())]
+    head = f"{city}  {report.clock(now)} {now:%Z %a %b} {now.day}".upper()
+    brief = attempt("summary", report.summary, numbers, rows, pt)
+    parts = [("text", "\n".join(x for x in (head, brief) if x))]
 
     if alerts is None:
-        parts.append(("alert", report.wrap("...ALERT STATUS UNAVAILABLE. CHECK WEATHER.GOV...")))
+        parts.append(("alert", "ALERT STATUS UNAVAILABLE"))
     elif alerts:
-        body = attempt("alert text", report.alerts_section, alerts, now, tz)
-        parts.append(("alert", body or "\n".join(f"...{a['event'].upper()} IN EFFECT..." for a in alerts)))
-    else:
-        parts.append(("text", f"NO ACTIVE WATCHES, WARNINGS OR ADVISORIES AS OF {report.clock(now)}"))
+        body = attempt("alert text", report.alert_lines, alerts, now, tz)
+        parts.append(("alert", body or "\n".join(a["event"].upper() for a in alerts)))
+
+    parts.append(("chart", "") if png else ("text", "GRAPHS UNAVAILABLE"))
 
     def add(title, available, fn, *args):
-        text = attempt(title, fn, *args) if available else None
-        parts.append(("text", report.heading(title) + "\n" + (text or "DATA UNAVAILABLE")))
+        parts.append(("text", (attempt(title, fn, *args) if available else None) or f"{title} UNAVAILABLE"))
 
-    add("Forecast", fc, report.forecast_section, fc)
-    add("Next 24 hours", rows, report.hourly_section, rows)
-    if png:
-        parts.append(("chart", ""))
-    add("Extended", fc, report.extended_section, fc)
-    if afd and afd[1]:
-        parts.append(("text", report.heading("Forecaster synopsis") + "\n" + report.wrap(afd[1])))
-    add("Climate" + (f" - {clim['station']}" if clim else ""), clim, report.climate_section, clim, now.date(), numbers[0], numbers[1])
-    add("Sun", pt, report.sun_section, pt)
-
-    foot = "MM = MISSING. NORMALS ARE 1991-2020.\nSOURCES: NWS " + (pt["gridId"] + " " if pt else "") + "(WEATHER.GOV), NOAA ACIS"
-    if fc:
-        issued = datetime.fromisoformat(fc["updateTime"]).astimezone(tz)
-        foot += f"\nFORECAST UPDATED {report.clock(issued)} {issued:%a %b} {issued.day}".upper()
-    parts.append(("text", foot + "\n$$"))
+    add("OUTLOOK", fc, report.extended_section, fc)
+    add("CLIMATE", clim, report.climate_table, clim, now.date(), numbers[0], numbers[1], numbers[3])
+    parts.append(("text", ("NO ALERTS. " if alerts == [] else "") + "MM=MISSING\n$$"))
     return report.subject(now, numbers, alerts), parts, png
 
 

@@ -53,18 +53,6 @@ def alerts(s, lat, lon):
     return sorted(out, key=lambda a: rank.index(a["severity"]) if a["severity"] in rank else 9)
 
 
-def discussion(s, office):
-    """The forecaster's synopsis: (issued, text), or None if the product has none."""
-    newest = get(s, f"{API}/products/types/AFD/locations/{office}")["@graph"][0]
-    text = get(s, newest["@id"])["productText"]
-    return datetime.fromisoformat(newest["issuanceTime"]), synopsis(text)
-
-
-def synopsis(text):
-    m = re.search(r"^\.SYNOPSIS\.{3}[^\n]*\n(.*?)(?=^&&|^\.[A-Z])", text, re.S | re.M)
-    return re.sub(r"\s+", " ", m[1]).strip() if m else None
-
-
 def spans(layer):
     """Yield (start, end, value) for a gridpoint layer, whose times look like 2026-12-01T12:00:00+00:00/PT6H."""
     for v in layer["values"]:

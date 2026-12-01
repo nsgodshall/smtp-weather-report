@@ -27,12 +27,6 @@ class Nws(unittest.TestCase):
         t = datetime(2027, 1, 1, tzinfo=UTC)
         self.assertIsNone(nws.rain_inches(self.layer, t, t + timedelta(hours=1)))
 
-    def test_synopsis(self):
-        text = "AFDLOX\n\n.SYNOPSIS...01/252 AM.\n\nRain today.\nDry later.\n\n&&\n\n.SHORT TERM...\nx"
-        self.assertEqual(nws.synopsis(text), "Rain today. Dry later.")
-        self.assertIsNone(nws.synopsis("nothing"))
-
-
 class Climate(unittest.TestCase):
     def test_missing_years_are_skipped(self):
         """The old script crashed here: 1980 has no high for Nov 30, and no email went out."""
@@ -41,15 +35,11 @@ class Climate(unittest.TestCase):
         r = climate.records(rows, date(2026, 11, 30))
         self.assertEqual(r["record_high"], (86.0, 1979))
         self.assertEqual(r["record_low"], (42.0, 1979))
-        self.assertEqual((r["rain_days"], r["rain_years"]), (1, 3))
+        self.assertEqual(r["record_rain"], (0.2, 1980))
 
     def test_all_missing(self):
         r = climate.records([["1980-11-30", "M", "M", "M"]], date(2026, 11, 30))
         self.assertIsNone(r["record_high"])
-        self.assertEqual(r["rain_years"], 0)
-
-    def test_season(self):
-        self.assertEqual(climate.season_start(date(2027, 2, 1)), "2026-10-01")
 
     def test_flags(self):
         self.assertEqual([climate.number(x) for x in ("M", "T", "0.12A", "71")], [None, 0.0, 0.12, 71.0])
@@ -69,9 +59,11 @@ class Report(unittest.TestCase):
         self.assertIn("ALERTS UNAVAILABLE", report.subject(self.now, n, None))
         self.assertEqual(report.subject(self.now, n, []), "Weather Tue 12/1: 62/51")
 
-    def test_alert_without_standard_paragraphs(self):
-        self.assertEqual(report.alert_body({"description": "Beach closed."}), ["Beach closed."])
-        self.assertEqual(report.alert_body({"description": None}), [""])
+class Alerts(unittest.TestCase):
+    def test_one_line_each(self):
+        now = datetime(2026, 12, 1, 5, tzinfo=TZ)
+        a = [{"event": "Flood Watch", "ends": "2026-12-01T22:00:00-08:00"}, {"event": "Wind Advisory", "expires": "2026-12-02T14:00:00-08:00"}]
+        self.assertEqual(report.alert_lines(a, now, TZ), "FLOOD WATCH TIL 1000 PM\nWIND ADVISORY TIL 200 PM WED")
 
 
 class Outage(unittest.TestCase):
@@ -82,7 +74,7 @@ class Outage(unittest.TestCase):
         self.assertIsNone(png)
         text = mailer.to_text(parts)
         self.assertIn("ALERT STATUS UNAVAILABLE", text)
-        self.assertNotIn("NO ACTIVE", text)
+        self.assertNotIn("NO ALERTS", text)
         mailer.build(subject, parts, png, "a@example.com", "b@example.com").as_bytes()
 
     def test_email_has_text_html_and_inline_chart(self):
